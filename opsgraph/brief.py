@@ -312,6 +312,7 @@ def build_brief(
                 (alerts.get("groups") or [{}])[0].get("decision") or {}
             ).get("false_alarm_probability", 0),
             "brain": (alerts.get("brain") or {}).get("laya", {}).get("model", ""),
+            "cloud": (alerts.get("brain") or {}).get("cloud", {}).get("enabled", False),
             "llm": (alerts.get("brain") or {}).get("llm", {}).get("enabled", False),
             "storm": alerts.get("storm") or {},
         },

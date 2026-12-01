@@ -509,23 +509,34 @@ python -m opsgraph alert-policy --list
 
 ![智能告警](docs/alerts-tab.png)
 
-### Laya + LLM 告警大脑
+### Laya + 云端决策模型 + LLM 告警大脑
 
-告警组再经过一层可解释决策：
+告警组经过一层可解释决策，并可选择接入云端决策模型：
 
 - **Laya**：把图置信度、P1、节点单点、抑制比例、代码修复等特征变成 `p(root)`，再按最小期望损失选择 `page/investigate/watch/suppress`；
+- **云端决策模型**：可选接入千问 Token Plan `decision-model-preview`，一次请求返回 `choice/probabilities/confidence`，由 `brain.py` 继续执行图候选与 P1 守卫；
 - **LLM**：可选 OpenAI-compatible 提议者，只返回严格 JSON，必须通过图候选、概率范围、P1 抑制守卫；
-- 没有 LLM key 时完全回退 Laya，不伪装成有 LLM；
+- 没有云端 key 或 LLM key 时完全回退本地 Laya，不伪装成有外部模型；
 - 节点组不允许 `page`，避免把 node-3 CPU 当成支付根因。
 
 实测主组：
 
 ```text
 Laya p(root)=0.955  false_alarm=4.5%  action=page
+Cloud: disabled (no API key) -> Laya only
 LLM: disabled (no API key) -> Laya only
 ```
 
-配置：
+云端决策模型配置：
+
+```bash
+export OPSGRAPH_DECISION_URL=https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/systemone
+export OPSGRAPH_DECISION_API_KEY=sk-sp-...
+export OPSGRAPH_DECISION_MODEL=decision-model-preview
+python -m opsgraph alerts
+```
+
+LLM 配置：
 
 ```bash
 export OPSGRAPH_LLM_URL=https://api.openai.com/v1/chat/completions
@@ -534,7 +545,7 @@ export OPSGRAPH_LLM_MODEL=gpt-4o-mini
 python -m opsgraph alerts
 ```
 
-详见 [Laya + LLM 大脑](docs/brain.md)。
+详见 [Laya + 云端决策模型 + LLM 大脑](docs/brain.md)。
 
 详见 [智能监控告警](docs/alerts.md)。
 

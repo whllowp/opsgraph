@@ -414,6 +414,12 @@ def cmd_alerts(args: argparse.Namespace) -> int:
             f"members={group['member_count']} inhibited={group['inhibited_count']} "
             f"root={group['rca'].get('root_cause') or '-'}"
         )
+    brain = result.get("brain") or {}
+    print(
+        "brain: laya"
+        f" · cloud={'on' if (brain.get('cloud') or {}).get('enabled') else 'off'}"
+        f" · llm={'on' if (brain.get('llm') or {}).get('enabled') else 'off'}"
+    )
     print(f"Artifacts: {paths['json']}")
     print(f"Report:    {paths['report']}")
     return 0

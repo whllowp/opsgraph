@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-11T16:39:25+00:00",
+  "generated_at": "2026-12-01T18:08:46+00:00",
   "source": "deepflow replay + alert policy engine",
   "policy_file": "E:\\ebpf\\opsgraph\\config\\alert_policies.json",
   "policies": [
@@ -119,6 +119,14 @@
       "enabled": false,
       "model": "",
       "reason": "OPSGRAPH_LLM_URL/API_KEY not configured",
+      "last_error": ""
+    },
+    "cloud": {
+      "enabled": false,
+      "provider": "qianwen-token-plan",
+      "model": "",
+      "endpoint": "",
+      "reason": "OPSGRAPH_DECISION_API_KEY not configured",
       "last_error": ""
     },
     "actions": {
@@ -1364,6 +1372,10 @@
         "llm": {
           "status": "disabled",
           "reason": "OPSGRAPH_LLM_URL/API_KEY not configured"
+        },
+        "cloud": {
+          "status": "disabled",
+          "reason": "OPSGRAPH_DECISION_API_KEY not configured"
         },
         "laya": {
           "source": "laya",

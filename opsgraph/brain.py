@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .cloud_decision import CloudDecisionModel
 from .laya import LayaModel
 from .llm import LLMBrain
 
@@ -33,9 +34,11 @@ def apply_brain(
     analysis: dict[str, Any],
     llm: LLMBrain | None = None,
     laya: LayaModel | None = None,
+    cloud: CloudDecisionModel | None = None,
 ) -> dict[str, Any]:
     model = laya or LayaModel()
     brain = llm or LLMBrain()
+    cloud_model = cloud or CloudDecisionModel()
     candidates = _candidates(groups, analysis)
     for group in groups:
         base = model.decide(group)
@@ -53,6 +56,7 @@ def apply_brain(
             "expected_costs": base["expected_costs"],
             "guardrail": base["guardrail"],
             "llm": brain.status(),
+            "cloud": cloud_model.status(),
             "laya": base,
         }
         proposal = brain.propose(group, candidates)
@@ -93,6 +97,53 @@ def apply_brain(
                 decision["llm"] = {**proposal, "status": "guardrailed", "guardrail": guardrail}
         else:
             decision["llm"] = proposal
+        cloud_proposal = cloud_model.propose(group, candidates, base)
+        if cloud_proposal.get("status") == "ok":
+            safe = True
+            guardrail = ""
+            proposed_root = str(cloud_proposal.get("root_cause") or "")
+            if graph_root and proposed_root and proposed_root != graph_root and graph_confidence >= 0.6:
+                safe = False
+                guardrail = "cloud root disagrees with high-confidence graph root"
+            if cloud_proposal.get("action") == "suppress" and (
+                str(group.get("severity")) == "P1" or base["root_probability"] >= 0.4
+            ):
+                safe = False
+                guardrail = "cloud cannot suppress a high-probability P1 root"
+            if safe:
+                cloud_false = cloud_proposal.get("false_alarm_probability")
+                root_confidence = cloud_proposal.get("root_confidence")
+                confidence = (
+                    round((base["root_probability"] + float(root_confidence)) / 2, 4)
+                    if root_confidence is not None
+                    else base["root_probability"]
+                )
+                decision.update(
+                    {
+                        "source": "laya+cloud",
+                        "action": cloud_proposal["action"],
+                        "root_cause": proposed_root or decision["root_cause"],
+                        "false_alarm_probability": max(
+                            base["false_alarm_probability"],
+                            float(cloud_false) if cloud_false is not None else 0.0,
+                        ),
+                        "confidence": confidence,
+                        "reasons": [*base["reasons"], cloud_proposal["reason"]],
+                        "guardrail": "",
+                        "cloud": {
+                            **cloud_proposal,
+                            "guardrail": guardrail,
+                        },
+                    }
+                )
+            else:
+                decision["cloud"] = {
+                    **cloud_proposal,
+                    "status": "guardrailed",
+                    "guardrail": guardrail,
+                }
+        else:
+            decision["cloud"] = cloud_proposal
         group["decision"] = decision
     actions: dict[str, int] = {}
     for group in groups:
@@ -101,6 +152,7 @@ def apply_brain(
     return {
         "laya": {"model": "laya", "config": str(model.path)},
         "llm": brain.status(),
+        "cloud": cloud_model.status(),
         "actions": actions,
         "groups": len(groups),
     }

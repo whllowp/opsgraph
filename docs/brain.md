@@ -1,6 +1,8 @@
-# Laya + LLM 告警大脑
+# Laya + 云端决策模型 + LLM 告警大脑
 
 > 降低误判，不是让模型“更聪明地猜”，而是让每个告警都过一遍可解释决策和守卫。
+>
+> 本地 Laya 是基线；云端 `decision-model-preview` 和 LLM 都只是可选提议者，均不执行任何工具。
 
 ![智能告警](alerts-tab.png)
 
@@ -77,6 +79,81 @@ p(root) = sigmoid(logit)
 
 这比“P1 就 page”多了一层误判抑制，也比纯 LLM 更可解释。
 
+## 云端决策模型（可选）
+
+实现：[opsgraph/cloud_decision.py](../opsgraph/cloud_decision.py)。
+
+千问 Token Plan 的 `decision-model-preview` 不是聊天模型：它接收 `state` 和类型化
+`questions`，直接返回 `choice`、`probabilities`、`confidence`，不生成自然语言。
+OpsGraph 把它当作 Laya 之上的云端提议者：
+
+```bash
+export OPSGRAPH_DECISION_URL=https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/systemone
+export OPSGRAPH_DECISION_API_KEY=sk-sp-...   # Token Plan 个人版 key
+export OPSGRAPH_DECISION_MODEL=decision-model-preview
+export OPSGRAPH_DECISION_TIMEOUT=8
+python -m opsgraph alerts
+```
+
+请求契约（由 `CloudDecisionModel.propose` 生成）：
+
+```json
+{
+  "state": {
+    "group": {"severity": "P1", "members": [], "rca": {}},
+    "candidate_services": ["checkout-service", "payment-gateway"],
+    "laya_baseline": {"root_probability": 0.955, "action": "page"}
+  },
+  "model": "decision-model-preview",
+  "questions": {
+    "action": {
+      "type": "choice",
+      "instructions": "Choose the safest triage action ...",
+      "criteria": {"page": "...", "investigate": "...", "watch": "...", "suppress": "..."}
+    },
+    "root": {
+      "type": "choice",
+      "instructions": "Which candidate service is the service root cause?",
+      "criteria": {"checkout-service": "...", "payment-gateway": "..."}
+    }
+  }
+}
+```
+
+返回：
+
+```json
+{
+  "answers": {
+    "action": {"choice": "investigate", "confidence": 0.91,
+               "probabilities": {"page": 0.07, "investigate": 0.91, "watch": 0.02}},
+    "root": {"choice": "checkout-service", "confidence": 0.88,
+             "probabilities": {"checkout-service": 0.88, "payment-gateway": 0.12}}
+  }
+}
+```
+
+采纳后告警组变成：
+
+```json
+{
+  "source": "laya+cloud",
+  "action": "investigate",
+  "root_cause": "checkout-service",
+  "root_probability": 0.955,
+  "cloud": {"status": "ok", "model": "decision-model-preview", "confidence": 0.91}
+}
+```
+
+失败语义：
+
+![云端决策状态](alerts-cloud-tab.png)
+
+- 没有 `OPSGRAPH_DECISION_API_KEY`：`cloud.status = disabled`，完全回退 Laya；
+- 超时 / HTTP 错误 / 缺 `answers`：`status = error/rejected`，告警链路继续；
+- root 不在图候选：拒绝；
+- root 与高置信图根因不一致，或想压制 P1 高概率根因：`status = guardrailed`，保留 Laya/LLM 动作。
+
 ## LLM 提议者
 
 实现：[opsgraph/llm.py](../opsgraph/llm.py)。
@@ -117,7 +194,16 @@ LLM 只返回严格 JSON：
 
 ## 守卫，而不是信任
 
-`opsgraph/brain.py` 校验：
+`opsgraph/brain.py` 校验云端决策模型：
+
+1. `root` 必须来自图候选服务；
+2. `action` 只能是 `page/investigate/watch/suppress`；
+3. `confidence` 必须在 `0..1`；
+4. 云端 root 与高置信图根因不一致 → 不采纳；
+5. 云端想 `suppress` P1 高概率根因 → 不采纳；
+6. 任何异常、超时、缺字段 → 回退 Laya/LLM，不阻塞告警。
+
+`opsgraph/brain.py` 校验 LLM：
 
 1. `root_cause` 必须来自图候选服务；
 2. `action` 只能是 `page/investigate/watch/suppress`；
@@ -158,14 +244,15 @@ python -m opsgraph serve --port 18088
 
 控制台「告警」tab 显示：
 
-- `B R A I N · Laya only (LLM off)`；
+- `B R A I N · Laya + Cloud + LLM`（未配置时为 `Laya`）；
 - 每个组的 `Laya / page · FP 5%`；
-- 详情中的 root probability、误判风险、LLM 状态；
+- 详情中的 root probability、误判风险、Cloud/LLM 状态；
 - 告警组 RCA 与代码修复数。
 
 ## 边界
 
 - Laya 权重是演示配置，生产应按真实误报/漏报成本校准。
-- LLM 是提议者，不执行任何工具；没有 key 时完全回退。
-- LLM 可能超时/限流；失败不会阻塞告警链路。
+- 云端决策模型和 LLM 都只是提议者，不执行任何工具；没有 key 时完全回退。
+- 云端决策模型目前仅支持 Token Plan 个人版 `decision-model-preview`。
+- 云端/LLM 可能超时、限流或返回非法结构；失败不会阻塞告警链路。
 - 节点组只能 `watch`，不能凭 CPU 高就 page 支付根因。

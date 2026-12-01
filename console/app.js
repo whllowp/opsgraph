@@ -533,13 +533,17 @@ function renderAlerts() {
   const policies = data.policies || [];
   const brain = data.brain || {};
   const llm = brain.llm || {};
+  const cloud = brain.cloud || {};
   const storm = data.storm || {};
   $("#alert-storm").classList.toggle("hidden", !storm.detected);
   $("#alert-storm").textContent = storm.detected
     ? `⚠ 告警风暴：峰值 ${storm.peak_per_minute}/min（阈值 ${storm.threshold}）· 已压缩为 ${groups.length} 个根因组`
     : "";
   $("#alert-group-count").textContent = `${groups.length} groups`;
-  $("#alert-brain").textContent = `B R A I N · Laya ${llm.enabled ? "+ LLM" : "only (LLM off)"} · ${Object.entries(brain.actions || {}).map(([k, v]) => `${k}:${v}`).join(" · ")}`;
+  const brainLabel = ["Laya", cloud.enabled ? "+ Cloud" : "", llm.enabled ? "+ LLM" : ""]
+    .filter(Boolean)
+    .join(" ");
+  $("#alert-brain").textContent = `B R A I N · ${brainLabel} · ${Object.entries(brain.actions || {}).map(([k, v]) => `${k}:${v}`).join(" · ")}`;
   $("#alert-summary").innerHTML = `
     <div><strong>${stats.input_events || 0}</strong><span>input events</span></div>
     <div><strong>${stats.groups || 0}</strong><span>groups</span></div>
@@ -597,6 +601,7 @@ function renderAlerts() {
     <p><b>Brain：</b>${escapeHtml(decision.source || "-")} / ${escapeHtml(decision.action || "-")} ·
       root prob ${Math.round((decision.root_probability || 0) * 100)}% ·
       误判风险 ${Math.round((decision.false_alarm_probability || 0) * 100)}% ·
+      Cloud ${escapeHtml((decision.cloud || {}).status || "disabled")} ·
       LLM ${escapeHtml((decision.llm || {}).status || "disabled")}</p>
     <p>${(rca.reasons || []).map(escapeHtml).join(" · ") || escapeHtml(rca.reason || "")}</p>
     <div>${members}</div>
