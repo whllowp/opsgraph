@@ -43,6 +43,19 @@ def _number(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _confidence(value: Any) -> float | None:
+    """Return a finite 0..1 confidence, or None when the field is missing/invalid."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= number <= 1:
+        return None
+    return round(number, 4)
+
+
 class CloudDecisionModel:
     def __init__(
         self,
@@ -184,12 +197,17 @@ class CloudDecisionModel:
                 "reason": f"invalid cloud action {action!r}",
                 "raw": action_answer,
             }
-        confidence = _number(action_answer.get("confidence"))
-        if not 0 <= confidence <= 1:
-            return {"status": "rejected", "reason": "cloud action confidence out of range"}
+        confidence = _confidence(action_answer.get("confidence"))
+        if confidence is None:
+            return {"status": "rejected", "reason": "cloud action confidence missing or out of range"}
+        raw_probabilities = action_answer.get("probabilities", {})
+        if raw_probabilities is None:
+            raw_probabilities = {}
+        if not isinstance(raw_probabilities, dict):
+            return {"status": "rejected", "reason": "cloud action probabilities is not an object"}
         probabilities = {
             str(key): round(_number(value), 4)
-            for key, value in (action_answer.get("probabilities") or {}).items()
+            for key, value in raw_probabilities.items()
         }
         names = [str(item) for item in candidates if str(item)][:6]
         root = ""
@@ -204,9 +222,9 @@ class CloudDecisionModel:
                     "reason": f"cloud root {root!r} not in graph candidates",
                     "raw": root_answer,
                 }
-            root_confidence = _number(root_answer.get("confidence"))
-            if not 0 <= root_confidence <= 1:
-                return {"status": "rejected", "reason": "cloud root confidence out of range"}
+            root_confidence = _confidence(root_answer.get("confidence"))
+            if root_confidence is None:
+                return {"status": "rejected", "reason": "cloud root confidence missing or out of range"}
             false_alarm = round(1 - root_confidence, 4)
         return {
             "status": "ok",

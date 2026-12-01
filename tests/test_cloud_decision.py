@@ -141,6 +141,26 @@ class CloudDecisionTests(unittest.TestCase):
         self.assertEqual(group["decision"]["source"], "laya")
         self.assertEqual(group["decision"]["cloud"]["status"], "rejected")
 
+    def test_missing_confidence_is_rejected(self):
+        group = service_group()
+        payload = answer("page", 0.95)
+        del payload["answers"]["action"]["confidence"]
+        decision = self.client(payload)
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        self.assertEqual(group["decision"]["source"], "laya")
+        self.assertEqual(group["decision"]["cloud"]["status"], "rejected")
+        self.assertIn("confidence", group["decision"]["cloud"]["reason"])
+
+    def test_non_object_probabilities_is_rejected(self):
+        group = service_group()
+        payload = answer("page", 0.95)
+        payload["answers"]["action"]["probabilities"] = []
+        decision = self.client(payload)
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        self.assertEqual(group["decision"]["source"], "laya")
+        self.assertEqual(group["decision"]["cloud"]["status"], "rejected")
+        self.assertIn("probabilities", group["decision"]["cloud"]["reason"])
+
     def test_http_failure_is_reported_and_does_not_block(self):
         group = service_group()
 
