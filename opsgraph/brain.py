@@ -105,11 +105,31 @@ def apply_brain(
             if graph_root and proposed_root and proposed_root != graph_root and graph_confidence >= 0.6:
                 safe = False
                 guardrail = "cloud root disagrees with high-confidence graph root"
+            urgency = cloud_proposal.get("urgency")
             if cloud_proposal.get("action") == "suppress" and (
-                str(group.get("severity")) == "P1" or base["root_probability"] >= 0.4
+                str(group.get("severity")) == "P1"
+                or base["root_probability"] >= 0.4
+                or (urgency is not None and urgency >= 0.6)
             ):
                 safe = False
-                guardrail = "cloud cannot suppress a high-probability P1 root"
+                guardrail = "cloud cannot suppress a high-probability/urgent root"
+            if (
+                cloud_proposal.get("action") == "watch"
+                and urgency is not None
+                and urgency >= 0.8
+                and base["root_probability"] >= 0.4
+            ):
+                safe = False
+                guardrail = "cloud cannot watch an urgent high-probability root"
+            if (
+                cloud_proposal.get("action") == "page"
+                and str(group.get("severity")) != "P1"
+                and urgency is not None
+                and urgency <= 0.25
+                and base["root_probability"] < 0.4
+            ):
+                safe = False
+                guardrail = "cloud cannot page a low-urgency non-P1 group"
             if safe:
                 cloud_false = cloud_proposal.get("false_alarm_probability")
                 root_confidence = cloud_proposal.get("root_confidence")
@@ -128,6 +148,10 @@ def apply_brain(
                             float(cloud_false) if cloud_false is not None else 0.0,
                         ),
                         "confidence": confidence,
+                        "escalate_probability": cloud_proposal.get("escalate_probability"),
+                        "severity_index": cloud_proposal.get("severity_index"),
+                        "severity_label": cloud_proposal.get("severity_label"),
+                        "urgency": cloud_proposal.get("urgency"),
                         "reasons": [*base["reasons"], cloud_proposal["reason"]],
                         "guardrail": "",
                         "cloud": {

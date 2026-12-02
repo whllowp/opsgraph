@@ -514,7 +514,7 @@ python -m opsgraph alert-policy --list
 告警组经过一层可解释决策，并可选择接入云端决策模型：
 
 - **Laya**：把图置信度、P1、节点单点、抑制比例、代码修复等特征变成 `p(root)`，再按最小期望损失选择 `page/investigate/watch/suppress`；
-- **云端决策模型**：可选接入千问 Token Plan `decision-model-preview`，一次请求返回 `choice/probabilities/confidence`，由 `brain.py` 继续执行图候选与 P1 守卫；
+- **云端决策模型**：可选接入阿里云百炼 Model Studio `decision-model`（TypeSafe System One），一次请求同时返回 `choice/probabilities/confidence`、`noul` 概率与 `score` 严重度；`brain.py` 继续执行图候选与紧急度守卫；
 - **LLM**：可选 OpenAI-compatible 提议者，只返回严格 JSON，必须通过图候选、概率范围、P1 抑制守卫；
 - 没有云端 key 或 LLM key 时完全回退本地 Laya，不伪装成有外部模型；
 - 节点组不允许 `page`，避免把 node-3 CPU 当成支付根因。
@@ -527,14 +527,17 @@ Cloud: disabled (no API key) -> Laya only
 LLM: disabled (no API key) -> Laya only
 ```
 
-云端决策模型配置：
+云端决策模型配置（阿里云百炼 Model Studio，华北2北京示例）：
 
 ```bash
-export OPSGRAPH_DECISION_URL=https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/systemone
-export OPSGRAPH_DECISION_API_KEY=sk-sp-...
-export OPSGRAPH_DECISION_MODEL=decision-model-preview
+export DASHSCOPE_API_KEY=sk-...
+export DASHSCOPE_WORKSPACE_ID=ws-...
+export DASHSCOPE_REGION=cn-beijing
+export OPSGRAPH_DECISION_MODEL=decision-model
 python -m opsgraph alerts
 ```
+
+也可以显式指定 `OPSGRAPH_DECISION_URL`；`OPSGRAPH_DECISION_API_KEY` / `OPSGRAPH_DECISION_WORKSPACE` 仍作为兼容覆盖。没有 key 或 workspace 时状态为 `disabled`，不会发出网络请求。
 
 LLM 配置：
 
@@ -681,7 +684,7 @@ python -m opsgraph baseline                             # 历史基线 + claim a
 python -m opsgraph serve --port 18088                   # 控制台
 python -m opsgraph doctor                               # UModel 连通性/计数
 python -m opsgraph query ".entity with(domain='svc', name='svc.service') | limit 5"
-python -m unittest discover -s tests -v                 # 69 个单测
+python -m unittest discover -s tests -v                 # 85 个单测
 ```
 
 ## UModel 查询示例

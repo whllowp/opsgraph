@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-01T18:08:46+00:00",
+  "generated_at": "2026-12-02T18:30:55+00:00",
   "source": "deepflow replay + alert policy engine",
   "policy_file": "E:\\ebpf\\opsgraph\\config\\alert_policies.json",
   "policies": [
@@ -123,10 +123,12 @@
     },
     "cloud": {
       "enabled": false,
-      "provider": "qianwen-token-plan",
+      "provider": "aliyun-model-studio",
       "model": "",
       "endpoint": "",
-      "reason": "OPSGRAPH_DECISION_API_KEY not configured",
+      "workspace": "",
+      "region": "",
+      "reason": "DASHSCOPE_API_KEY or OPSGRAPH_DECISION_API_KEY not configured",
       "last_error": ""
     },
     "actions": {
@@ -1375,7 +1377,7 @@
         },
         "cloud": {
           "status": "disabled",
-          "reason": "OPSGRAPH_DECISION_API_KEY not configured"
+          "reason": "DASHSCOPE_API_KEY or OPSGRAPH_DECISION_API_KEY not configured"
         },
         "laya": {
           "source": "laya",

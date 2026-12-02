@@ -14,7 +14,7 @@ OpsGraph is a Python reference implementation of eBPF-observed operational graph
 - `opsgraph/brief.py` — operator decision brief: root cause -> action/owner/verification/provenance.
 - `opsgraph/alerting.py` — alert policy evaluation, dedupe/group/inhibit, auto RCA.
 - `opsgraph/laya.py` — explainable alert decision model (probability + expected loss).
-- `opsgraph/cloud_decision.py` — optional Qianwen decision-model client (choice/probabilities/confidence).
+- `opsgraph/cloud_decision.py` — optional Aliyun Model Studio decision-model client (choice/noul/score + workspace endpoint).
 - `opsgraph/llm.py` — optional LLM proposer, strict JSON, disabled without credentials.
 - `opsgraph/brain.py` — Laya + cloud decision model + LLM combination and guardrails.
 - `opsgraph/partial.py` — 60%-coverage Bayesian RCA + 10-step recovery; fixture in `partial_cases.py`.
@@ -79,7 +79,7 @@ node --check console/app.js
 - Node-level alerts must not claim a service root cause when `auto_rca=false`.
 - Alert policies are configuration, not code branches; update `config/alert_policies.json` and let the engine evaluate.
 - Laya is the deterministic baseline; the cloud decision model and LLM may only propose. No key must mean the external model is disabled, never fabricated.
-- Cloud decision output must be schema-validated (`choice/probabilities/confidence`) and graph-candidate constrained; it cannot suppress a high-probability P1 root.
+- Cloud decision output must be schema-validated (`choice` / `noul` / `score`, probabilities/confidence) and graph-candidate constrained; high urgency cannot be watched/suppressed and it cannot suppress a high-probability P1 root.
 - Cloud decision failure/timeout falls back to Laya/LLM; it must never block the alert pipeline.
 - LLM output must be schema-validated and graph-candidate constrained; it cannot suppress a high-probability P1 root.
 - Node-only alerts must stay watch/suppress, never page a service root.

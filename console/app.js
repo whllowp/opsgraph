@@ -601,6 +601,7 @@ function renderAlerts() {
     <p><b>Brain：</b>${escapeHtml(decision.source || "-")} / ${escapeHtml(decision.action || "-")} ·
       root prob ${Math.round((decision.root_probability || 0) * 100)}% ·
       误判风险 ${Math.round((decision.false_alarm_probability || 0) * 100)}% ·
+      ${decision.urgency != null ? `urgency ${Math.round(decision.urgency * 100)}% · severity ${escapeHtml(decision.severity_label || "-")} · ` : ""}
       Cloud ${escapeHtml((decision.cloud || {}).status || "disabled")} ·
       LLM ${escapeHtml((decision.llm || {}).status || "disabled")}</p>
     <p>${(rca.reasons || []).map(escapeHtml).join(" · ") || escapeHtml(rca.reason || "")}</p>

@@ -1,5 +1,7 @@
 import json
+import os
 import unittest
+from unittest import mock
 
 from opsgraph.brain import apply_brain
 from opsgraph.cloud_decision import CloudDecisionModel
@@ -44,21 +46,43 @@ def analysis() -> dict:
     }
 
 
-def answer(action: str, confidence: float, root: str = "checkout-service") -> dict:
-    return {
-        "answers": {
-            "action": {
-                "choice": action,
-                "confidence": confidence,
-                "probabilities": {action: confidence},
-            },
-            "root": {
-                "choice": root,
-                "confidence": confidence,
-                "probabilities": {root: confidence},
-            },
-        }
+def answer(
+    action: str,
+    confidence: float,
+    root: str = "checkout-service",
+    escalate: float | None = None,
+    severity: float | None = None,
+) -> dict:
+    answers = {
+        "action": {
+            "type": "choice",
+            "choice": action,
+            "confidence": confidence,
+            "probabilities": {action: confidence},
+        },
+        "root": {
+            "type": "choice",
+            "choice": root,
+            "confidence": confidence,
+            "probabilities": {root: confidence},
+        },
     }
+    if escalate is not None:
+        answers["escalate"] = {"type": "noul", "noul": escalate}
+    if severity is not None:
+        answers["severity"] = {
+            "type": "score",
+            "score": severity,
+            "confidence": 0.8,
+            "legend": {
+                "0": "no user impact / informational",
+                "1": "minor degradation with a workaround",
+                "2": "major degradation or core function partially unavailable",
+                "3": "critical business, safety, or security impact",
+            },
+            "probabilities": {"0": 0.05, "1": 0.15, "2": 0.6, "3": 0.2},
+        }
+    return {"answers": answers}
 
 
 class CloudDecisionTests(unittest.TestCase):
@@ -126,13 +150,85 @@ class CloudDecisionTests(unittest.TestCase):
         url, headers, body = captured[0]
         self.assertEqual(url, "http://fake/decision")
         self.assertEqual(headers["Authorization"], "Bearer test-key")
-        self.assertEqual(body["model"], "decision-model-preview")
+        self.assertEqual(body["model"], "decision-model")
         self.assertEqual(body["questions"]["action"]["type"], "choice")
         self.assertIn("page", body["questions"]["action"]["criteria"])
         self.assertIn("checkout-service", body["questions"]["root"]["criteria"])
+        self.assertEqual(body["questions"]["escalate"]["type"], "noul")
+        self.assertEqual(body["questions"]["severity"]["type"], "score")
+        self.assertEqual(len(body["questions"]["severity"]["criteria"]), 4)
         self.assertEqual(body["state"]["laya_baseline"]["action"], "page")
         self.assertIn("candidate_services", body["state"])
         json.dumps(body)  # the request body must be JSON-serializable
+
+    def test_noul_and_score_signals_are_parsed_and_exposed(self):
+        group = service_group()
+        decision = self.client(answer("investigate", 0.91, escalate=0.82, severity=2.25))
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        result = group["decision"]
+        self.assertEqual(result["source"], "laya+cloud")
+        self.assertEqual(result["cloud"]["escalate_probability"], 0.82)
+        self.assertEqual(result["cloud"]["severity_index"], 2)
+        self.assertEqual(result["cloud"]["severity_label"], "major degradation or core function partially unavailable")
+        self.assertAlmostEqual(result["cloud"]["urgency"], 0.82)
+
+    def test_high_urgency_cannot_watch(self):
+        group = service_group()
+        decision = self.client(answer("watch", 0.9, escalate=0.95, severity=2.2))
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        self.assertEqual(group["decision"]["source"], "laya")
+        self.assertEqual(group["decision"]["cloud"]["status"], "guardrailed")
+        self.assertIn("watch", group["decision"]["cloud"]["guardrail"])
+
+    def test_low_urgency_cannot_page_non_p1(self):
+        group = node_group()
+        decision = self.client(answer("page", 0.9, escalate=0.1, severity=0.2))
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        self.assertEqual(group["decision"]["source"], "laya")
+        self.assertEqual(group["decision"]["cloud"]["status"], "guardrailed")
+        self.assertIn("page", group["decision"]["cloud"]["guardrail"])
+
+    def test_out_of_range_severity_is_rejected(self):
+        group = service_group()
+        decision = self.client(answer("investigate", 0.9, escalate=0.5, severity=9.0))
+        apply_brain([group], analysis(), llm=LLMBrain(url="", api_key=""), cloud=decision)
+        self.assertEqual(group["decision"]["source"], "laya")
+        self.assertEqual(group["decision"]["cloud"]["status"], "rejected")
+        self.assertIn("severity", group["decision"]["cloud"]["reason"])
+
+    def test_endpoint_is_built_from_workspace_and_region(self):
+        decision = CloudDecisionModel(
+            workspace="ws-123",
+            region="cn-beijing",
+            api_key="test-key",
+        )
+        self.assertTrue(decision.enabled)
+        self.assertEqual(
+            decision.url,
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone",
+        )
+        self.assertEqual(decision.status()["provider"], "aliyun-model-studio")
+
+    def test_dashscope_environment_is_supported(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DASHSCOPE_API_KEY": "test-key",
+                "DASHSCOPE_WORKSPACE_ID": "ws-env",
+                "DASHSCOPE_REGION": "ap-southeast-1",
+            },
+            clear=True,
+        ):
+            decision = CloudDecisionModel()
+        self.assertTrue(decision.enabled)
+        self.assertEqual(decision.model, "decision-model")
+        self.assertIn("ws-env.ap-southeast-1.maas.aliyuncs.com", decision.url)
+
+    def test_invalid_workspace_is_disabled(self):
+        decision = CloudDecisionModel(workspace="../bad", api_key="test-key")
+        self.assertFalse(decision.enabled)
+        self.assertEqual(decision.status()["enabled"], False)
+        self.assertIn("invalid workspace", decision.status()["reason"])
 
     def test_malformed_response_is_rejected(self):
         group = service_group()

@@ -2,7 +2,7 @@
 
 > 降低误判，不是让模型“更聪明地猜”，而是让每个告警都过一遍可解释决策和守卫。
 >
-> 本地 Laya 是基线；云端 `decision-model-preview` 和 LLM 都只是可选提议者，均不执行任何工具。
+> 本地 Laya 是基线；阿里云百炼 `decision-model`（System One）和 LLM 都只是可选提议者，均不执行任何工具。
 
 ![智能告警](alerts-tab.png)
 
@@ -83,17 +83,28 @@ p(root) = sigmoid(logit)
 
 实现：[opsgraph/cloud_decision.py](../opsgraph/cloud_decision.py)。
 
-千问 Token Plan 的 `decision-model-preview` 不是聊天模型：它接收 `state` 和类型化
-`questions`，直接返回 `choice`、`probabilities`、`confidence`，不生成自然语言。
-OpsGraph 把它当作 Laya 之上的云端提议者：
+阿里云百炼 Model Studio 的 `decision-model` 是 TypeSafe System One 决策模型，不是聊天模型：
+它接收 `state` 和类型化 `questions`，一次前向返回 `choice`、`noul`、`score` 及概率/置信度，
+不生成自然语言。OpsGraph 把它当作 Laya 之上的云端提议者。
 
 ```bash
-export OPSGRAPH_DECISION_URL=https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/systemone
-export OPSGRAPH_DECISION_API_KEY=sk-sp-...   # Token Plan 个人版 key
-export OPSGRAPH_DECISION_MODEL=decision-model-preview
+export DASHSCOPE_API_KEY=sk-...
+export DASHSCOPE_WORKSPACE_ID=ws-...
+export DASHSCOPE_REGION=cn-beijing          # 默认值
+export OPSGRAPH_DECISION_MODEL=decision-model
 export OPSGRAPH_DECISION_TIMEOUT=8
 python -m opsgraph alerts
 ```
+
+端点按业务空间和地域拼接：
+
+```text
+https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1/systemone
+```
+
+`OPSGRAPH_DECISION_URL` 可显式覆盖端点；`OPSGRAPH_DECISION_API_KEY` /
+`OPSGRAPH_DECISION_WORKSPACE` / `OPSGRAPH_DECISION_REGION` 仍作为兼容覆盖。
+`decision-model-preview` 也能用，但默认使用正式版 `decision-model`。
 
 请求契约（由 `CloudDecisionModel.propose` 生成）：
 
@@ -102,14 +113,29 @@ python -m opsgraph alerts
   "state": {
     "group": {"severity": "P1", "members": [], "rca": {}},
     "candidate_services": ["checkout-service", "payment-gateway"],
-    "laya_baseline": {"root_probability": 0.955, "action": "page"}
+    "laya_baseline": {
+      "root_probability": 0.955,
+      "false_alarm_probability": 0.045,
+      "action": "page",
+      "guardrail": "",
+      "reasons": ["..."]
+    }
   },
-  "model": "decision-model-preview",
+  "model": "decision-model",
   "questions": {
     "action": {
       "type": "choice",
       "instructions": "Choose the safest triage action ...",
       "criteria": {"page": "...", "investigate": "...", "watch": "...", "suppress": "..."}
+    },
+    "escalate": {
+      "type": "noul",
+      "instructions": "Should a human be paged immediately for this alert group?"
+    },
+    "severity": {
+      "type": "score",
+      "instructions": "How severe is the user/business impact of this alert group?",
+      "criteria": ["no user impact / informational", "minor degradation ...", "...", "..."]
     },
     "root": {
       "type": "choice",
@@ -125,14 +151,20 @@ python -m opsgraph alerts
 ```json
 {
   "answers": {
-    "action": {"choice": "investigate", "confidence": 0.91,
+    "action": {"type": "choice", "choice": "investigate", "confidence": 0.91,
                "probabilities": {"page": 0.07, "investigate": 0.91, "watch": 0.02}},
-    "root": {"choice": "checkout-service", "confidence": 0.88,
+    "escalate": {"type": "noul", "noul": 0.82},
+    "severity": {"type": "score", "score": 2.25, "confidence": 0.8,
+                 "legend": {"2": "major degradation ..."},
+                 "probabilities": {"2": 0.73, "3": 0.26}},
+    "root": {"type": "choice", "choice": "checkout-service", "confidence": 0.88,
              "probabilities": {"checkout-service": 0.88, "payment-gateway": 0.12}}
   }
 }
 ```
 
+`noul` 是 P(yes)，`score` 是等级索引的概率加权期望；OpsGraph 计算
+`urgency = max(noul, severity_index / 3)`，并把它作为守卫信号。
 采纳后告警组变成：
 
 ```json
@@ -141,7 +173,11 @@ python -m opsgraph alerts
   "action": "investigate",
   "root_cause": "checkout-service",
   "root_probability": 0.955,
-  "cloud": {"status": "ok", "model": "decision-model-preview", "confidence": 0.91}
+  "escalate_probability": 0.82,
+  "severity_index": 2,
+  "severity_label": "major degradation ...",
+  "urgency": 0.82,
+  "cloud": {"status": "ok", "model": "decision-model", "confidence": 0.91}
 }
 ```
 
@@ -149,10 +185,13 @@ python -m opsgraph alerts
 
 ![云端决策状态](alerts-cloud-tab.png)
 
-- 没有 `OPSGRAPH_DECISION_API_KEY`：`cloud.status = disabled`，完全回退 Laya；
-- 超时 / HTTP 错误 / 缺 `answers`：`status = error/rejected`，告警链路继续；
+- 没有 `DASHSCOPE_API_KEY` / `DASHSCOPE_WORKSPACE_ID`：`cloud.status = disabled`，完全回退 Laya，不发请求；
+- 超时 / HTTP 错误 / 缺 `answers` / 类型或概率非法：`status = error/rejected`，告警链路继续；
 - root 不在图候选：拒绝；
-- root 与高置信图根因不一致，或想压制 P1 高概率根因：`status = guardrailed`，保留 Laya/LLM 动作。
+- root 与高置信图根因不一致：`status = guardrailed`，保留 Laya/LLM 动作；
+- 高紧急度（`urgency >= 0.8`）不能 `watch`；`urgency >= 0.6` 不能 `suppress`；
+- 低紧急度（`urgency <= 0.25`）且非 P1、图根因概率不高时不能 `page`；
+- P1 或高概率根因始终不能被云端压制。
 
 ## LLM 提议者
 
@@ -253,6 +292,6 @@ python -m opsgraph serve --port 18088
 
 - Laya 权重是演示配置，生产应按真实误报/漏报成本校准。
 - 云端决策模型和 LLM 都只是提议者，不执行任何工具；没有 key 时完全回退。
-- 云端决策模型目前仅支持 Token Plan 个人版 `decision-model-preview`。
+- 云端决策模型支持 `choice` / `noul` / `score`；`urgency` 只用于守卫，不替代 Laya 的概率基线。
 - 云端/LLM 可能超时、限流或返回非法结构；失败不会阻塞告警链路。
 - 节点组只能 `watch`，不能凭 CPU 高就 page 支付根因。
